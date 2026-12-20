@@ -38,9 +38,11 @@
 
         /* ---- плеер ---- */
         #videoEl { width: 100%; max-height: 420px; background: #000; display: block; }
-        .player-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-        .player-controls input[type=range] { flex: 1; }
+        .player-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+        .player-controls button { padding: 6px 12px; cursor: pointer; }
+        .player-controls input[type=range] { flex: 1; min-width: 120px; }
         .player-time { font-family: monospace; font-size: 12px; color: #333; white-space: nowrap; }
+        .player-fps { font-family: monospace; font-size: 12px; color: #999; white-space: nowrap; }
         .player-range { font-family: monospace; font-size: 12px; color: #777; margin-top: 6px; }
         .player-corridor { font-family: monospace; font-size: 12px; color: #007aff; margin-bottom: 8px; }
 
@@ -138,9 +140,14 @@
                 <h3>Видео</h3>
                 <video id="videoEl" preload="auto" playsinline></video>
                 <div class="player-controls">
+                    <button id="back10Btn" title="Назад 10 сек">⏪10</button>
+                    <button id="backFrameBtn" title="Назад на кадр">-кадр</button>
                     <button id="playPauseBtn">▶</button>
+                    <button id="fwdFrameBtn" title="Вперёд на кадр">+кадр</button>
+                    <button id="fwd10Btn" title="Вперёд 10 сек">10⏩</button>
                     <input type="range" id="seekBar" min="0" max="10000" step="1" value="0">
                     <span class="player-time" id="playerTime">00:00:00.000 / --:--:--</span>
+                    <span class="player-fps" id="playerFps"></span>
                 </div>
                 <div class="player-range" id="playerRange"></div>
             </div>
@@ -371,6 +378,21 @@
             renderPlayer();
         }
 
+        // ---- пошаговая перемотка (±кадр, ±10 сек) ----
+        let videoFps = 30;
+
+        function stepFrame(dir) {
+            if (!videoEl || !videoEl.src) return;
+            videoEl.pause();
+            const step = 1 / videoFps;
+            videoEl.currentTime = clampToRange(videoEl.currentTime + dir * step);
+        }
+
+        function jumpSeconds(dir) {
+            if (!videoEl || !videoEl.src) return;
+            videoEl.currentTime = clampToRange(videoEl.currentTime + dir * 10);
+        }
+
         if (videoEl && VIDEO_PATH) {
             videoEl.src = "/video?path=" + encodeURIComponent(VIDEO_PATH);
 
@@ -408,7 +430,28 @@
                 }
             });
 
-            videoEl.addEventListener("play", () => $("playPauseBtn").textContent = "⏸");
+            videoEl.addEventListener("play", () => {
+                $("playPauseBtn").textContent = "⏸";
+                // пересчёт fps через точный mediaTime
+                if (videoEl.requestVideoFrameCallback) {
+                    let lastMediaTime = null;
+                    const cb = (now, meta) => {
+                        if (lastMediaTime != null) {
+                            const d = meta.mediaTime - lastMediaTime;
+                            if (d > 0) {
+                                const cur = Math.round(1 / d);
+                                if (cur > 0 && cur < 240) {
+                                    videoFps = cur;
+                                    $("playerFps").textContent = cur + " fps";
+                                }
+                            }
+                        }
+                        lastMediaTime = meta.mediaTime;
+                        videoEl.requestVideoFrameCallback(cb);
+                    };
+                    videoEl.requestVideoFrameCallback(cb);
+                }
+            });
             videoEl.addEventListener("pause", () => $("playPauseBtn").textContent = "▶");
 
             $("playPauseBtn").onclick = () => {
@@ -427,6 +470,11 @@
                 const v = parseFloat($("seekBar").value);
                 videoEl.currentTime = START_SEC + (v / 10000) * (playerEndSec - START_SEC);
             });
+
+            $("back10Btn").onclick = () => jumpSeconds(-10);
+            $("fwd10Btn").onclick = () => jumpSeconds(10);
+            $("backFrameBtn").onclick = () => stepFrame(-1);
+            $("fwdFrameBtn").onclick = () => stepFrame(1);
         }
 
         $("prevSlideNav").onclick = () => {
@@ -789,6 +837,18 @@
                     e.preventDefault();
                     const m = RESULT_SORTED[playerIndex];
                     if (m) openPlayerModal(m.start);
+                } else if (e.key === "," || e.key === "<") {
+                    e.preventDefault();
+                    stepFrame(-1);
+                } else if (e.key === "." || e.key === ">") {
+                    e.preventDefault();
+                    stepFrame(1);
+                } else if (e.shiftKey && e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    jumpSeconds(-10);
+                } else if (e.shiftKey && e.key === "ArrowRight") {
+                    e.preventDefault();
+                    jumpSeconds(10);
                 }
             } else {
                 if (e.key === "ArrowLeft") {
