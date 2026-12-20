@@ -279,21 +279,21 @@
         // ---- плеер: внутренний (merged) result = result + fix_result, без изменения исходного result ----
         function buildMergedResult() {
             const merged = RESULT.map(m => Object.assign({}, m));
-            const starts = new Set(merged.map(m => m.start));
 
             for (const fix of FIX_RESULT) {
                 const found = merged.find(m => m.start === fix.t);
                 if (found) {
-                    found.slide = fix.slide;           // переопределяем слайд
+                    found.slide = fix.slide;   // переопределяем слайд у существующего блока
                 } else {
                     merged.push({ start: fix.t, slide: fix.slide, _fromFix: true });  // новая пара
-                    starts.add(fix.t);
                 }
             }
 
             merged.sort((a, b) => tcToSeconds(a.start) - tcToSeconds(b.start));
+
+            // СНАЧАЛА считаем _startSec для всех, ПОТОМ _endSec (иначе чтение следующего значения даёт undefined)
+            merged.forEach((m) => { m._startSec = tcToSeconds(m.start); });
             merged.forEach((m, i) => {
-                m._startSec = tcToSeconds(m.start);
                 const endSec = (m.end != null) ? tcToSeconds(m.end) : null;
                 if (endSec != null && endSec > m._startSec) {
                     m._endSec = endSec;
@@ -452,10 +452,12 @@
             if (!cw) return;
 
             if (videoCropEnabled && videoBounds && videoBounds.width > 0 && videoEl.videoWidth > 0) {
-                const scale = cw / videoBounds.width;
+                // масштаб считается от НАТУРАЛЬНОЙ ширины видео, а не от ширины контейнера
+                const s = videoEl.videoWidth / videoBounds.width;
+                const tx = -(videoBounds.x * cw / videoBounds.width);
+                const ty = -(videoBounds.y * cw / videoBounds.width);
                 wrap.style.height = (cw * videoBounds.height / videoBounds.width) + 'px';
-                videoEl.style.transform =
-                    'translate(' + (-videoBounds.x * scale) + 'px,' + (-videoBounds.y * scale) + 'px) scale(' + scale + ')';
+                videoEl.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')';
             } else {
                 const natW = videoEl.videoWidth || 16;
                 const natH = videoEl.videoHeight || 9;
