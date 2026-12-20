@@ -112,6 +112,16 @@ def save_fix():
     save_config(path, config)
     return jsonify({"ok": True, "fix_result": fix_result})
 
+@app.route("/video")
+def video():
+    """Отдаёт локальный видеофайл целиком с поддержкой Range-запросов.
+    Ограничение воспроизведения делается на фронте (clamp по start..start+duration),
+    поэтому сервер отдаёт файл как есть — send_file сам обрабатывает Range."""
+    path = request.args.get("path", "")
+    if not path or not os.path.isfile(path):
+        abort(404)
+    return send_file(path)
+
 @app.route("/save_frame", methods=["POST"])
 def save_frame():
     path = session.get("config_path")

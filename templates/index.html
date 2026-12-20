@@ -36,6 +36,14 @@
 
         .fix-result textarea { width: 100%; height: 70vh; font-family: monospace; font-size: 13px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; resize: vertical; }
 
+        /* ---- плеер ---- */
+        #videoEl { width: 100%; max-height: 420px; background: #000; display: block; }
+        .player-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+        .player-controls input[type=range] { flex: 1; }
+        .player-time { font-family: monospace; font-size: 12px; color: #333; white-space: nowrap; }
+        .player-range { font-family: monospace; font-size: 12px; color: #777; margin-top: 6px; }
+        .player-corridor { font-family: monospace; font-size: 12px; color: #007aff; margin-bottom: 8px; }
+
         .markup { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
         .markup-section { flex: 1; min-width: 320px; }
         .markup-section h3 { margin: 0 0 8px; font-size: 14px; }
@@ -78,6 +86,7 @@
 
     <div class="tabs">
         <button class="tab active" data-tab="view">Просмотр</button>
+        <button class="tab" data-tab="player">Плеер</button>
         <button class="tab" data-tab="fix">fix_result</button>
         <button class="tab" data-tab="markup">Разметка</button>
     </div>
@@ -112,6 +121,37 @@
         <div class="info">
             <h3>Информация о блоке</h3>
             <pre id="infoBlock"></pre>
+        </div>
+    </div>
+
+    <div id="tab-player" style="display:none;">
+        <div class="nav">
+            <button id="prevSlideNav">← Слайд</button>
+            <span class="counter" id="playerSlideCounter"></span>
+            <button id="nextSlideNav">Слайд →</button>
+        </div>
+
+        <div class="player-corridor" id="playerCorridor"></div>
+
+        <div class="compare">
+            <div class="panel">
+                <h3>Видео</h3>
+                <video id="videoEl" preload="auto" playsinline></video>
+                <div class="player-controls">
+                    <button id="playPauseBtn">▶</button>
+                    <input type="range" id="seekBar" min="0" max="10000" step="1" value="0">
+                    <span class="player-time" id="playerTime">00:00:00.000 / --:--:--</span>
+                </div>
+                <div class="player-range" id="playerRange"></div>
+            </div>
+            <div class="panel">
+                <h3>Слайд</h3>
+                <div id="playerSlideWrap"></div>
+            </div>
+        </div>
+
+        <div class="actions">
+            <button class="btn-wrong" id="btnAddPair">Добавить пару (таймкод + слайд)</button>
         </div>
     </div>
 
@@ -158,8 +198,10 @@
 
         let moduleIndex = 0;
         let frameIndex = 0;
-        let slideIndex = 0; // выбранный слайд в модальном окне
+        let slideIndex = 0;
         let currentStart = null;
+        let activeTab = 'view';
+        let modalT = null;
 
         const $ = id => document.getElementById(id);
         const imgUrl = p => "/image?path=" + encodeURIComponent(p);
@@ -171,6 +213,66 @@
         function imgTag(path, alt) {
             if (!path) return '<div class="placeholder">— нет изображения —</div>';
             return '<img src="' + imgUrl(path) + '" alt="' + (alt || '') + '">';
+        }
+
+        // ---- таймкоды ----
+        function tcToSeconds(tc) {
+            if (!tc) return 0;
+            const parts = String(tc).split(":");
+            let h = 0, m = 0, s = 0;
+            if (parts.length === 3) { h = +parts[0] || 0; m = +parts[1] || 0; s = parseFloat(parts[2]) || 0; }
+            else if (parts.length === 2) { m = +parts[0] || 0; s = parseFloat(parts[1]) || 0; }
+            else { s = parseFloat(parts[0]) || 0; }
+            return h * 3600 + m * 60 + s;
+        }
+
+        function secondsToTc(sec) {
+            sec = Math.max(0, sec || 0);
+            const h = Math.floor(sec / 3600);
+            const m = Math.floor((sec % 3600) / 60);
+            const s = sec % 60;
+            const sInt = Math.floor(s);
+            const ms = Math.round((s - sInt) * 1000);
+            const pad = (n, l) => String(n).padStart(l || 2, '0');
+            return pad(h) + ":" + pad(m) + ":" + pad(sInt) + "." + pad(ms, 3);
+        }
+
+        // ---- плеер: готовим result (сортировка + end) ----
+        const RESULT_SORTED = [...RESULT].sort((a, b) => tcToSeconds(a.start) - tcToSeconds(b.start));
+        RESULT_SORTED.forEach((m) => { m._startSec = tcToSeconds(m.start); });
+        RESULT_SORTED.forEach((m, i) => {
+            const endSec = (m.end != null) ? tcToSeconds(m.end) : null;
+            if (endSec != null && endSec > m._startSec) {
+                m._endSec = endSec;
+            } else if (i + 1 < RESULT_SORTED.length) {
+                m._endSec = RESULT_SORTED[i + 1]._startSec;
+            } else {
+                m._endSec = Infinity;
+            }
+        });
+
+        const START_SEC = tcToSeconds(CONFIG.start || "00:00:00");
+        const DURATION_SEC = tcToSeconds(CONFIG.duration || "0");
+        let playerEndSec = 0;
+
+        let playerIndex = 0;
+        const videoEl = $("videoEl");
+        const VIDEO_PATH = CONFIG.video_path || "";
+
+        function moduleForTime(sec) {
+            for (let i = 0; i < RESULT_SORTED.length; i++) {
+                if (sec >= RESULT_SORTED[i]._startSec && sec < RESULT_SORTED[i]._endSec) return i;
+            }
+            if (RESULT_SORTED.length === 0) return 0;
+            if (sec < RESULT_SORTED[0]._startSec) return 0;
+            return RESULT_SORTED.length - 1;
+        }
+
+        function slideForPlayer() {
+            const m = RESULT_SORTED[playerIndex];
+            if (!m) return null;
+            const fix = fixFor(m.start);
+            return fix ? fix.slide : m.slide;
         }
 
         function activeFrameIndex(m) {
@@ -188,6 +290,7 @@
             return 0;
         }
 
+        // ---- вкладка "Просмотр" ----
         function render() {
             const m = currentModule();
             const frames = framesFor(m);
@@ -235,14 +338,131 @@
             render();
         };
 
+        // ---- плеер ----
+        function renderPlayer() {
+            if (RESULT_SORTED.length === 0) {
+                $("playerSlideCounter").textContent = "0/0";
+                $("playerSlideWrap").innerHTML = '<div class="placeholder">— нет result —</div>';
+                $("playerRange").textContent = "";
+                return;
+            }
+            const m = RESULT_SORTED[playerIndex];
+            $("playerSlideCounter").textContent = (playerIndex + 1) + " / " + RESULT_SORTED.length;
+            $("playerSlideWrap").innerHTML = imgTag(slideForPlayer());
+            const endTxt = m._endSec === Infinity ? "" : " → " + (m.end || secondsToTc(m._endSec));
+            $("playerRange").textContent = "диапазон: " + (m.start || "") + endTxt;
+            $("prevSlideNav").disabled = playerIndex === 0;
+            $("nextSlideNav").disabled = playerIndex === RESULT_SORTED.length - 1;
+        }
+
+        function renderCorridor() {
+            const endTxt = playerEndSec > 0 ? secondsToTc(playerEndSec) : "--:--:--";
+            $("playerCorridor").textContent = "Коридор: " + secondsToTc(START_SEC) + " → " + endTxt;
+        }
+
+        function clampToRange(t) {
+            if (playerEndSec <= START_SEC) return START_SEC;
+            return Math.max(START_SEC, Math.min(t, playerEndSec - 0.001));
+        }
+
+        function seekPlayer() {
+            const m = RESULT_SORTED[playerIndex];
+            if (m) videoEl.currentTime = clampToRange(m._startSec);
+            renderPlayer();
+        }
+
+        if (videoEl && VIDEO_PATH) {
+            videoEl.src = "/video?path=" + encodeURIComponent(VIDEO_PATH);
+
+            videoEl.addEventListener("loadedmetadata", () => {
+                const realEnd = videoEl.duration || 0;
+                if (DURATION_SEC > 0) {
+                    const nominalEnd = START_SEC + DURATION_SEC;
+                    playerEndSec = realEnd > 0 ? Math.min(nominalEnd, realEnd) : nominalEnd;
+                } else {
+                    playerEndSec = realEnd;
+                }
+                videoEl.currentTime = START_SEC;
+                if (RESULT_SORTED.length) playerIndex = moduleForTime(START_SEC);
+                renderPlayer();
+                renderCorridor();
+            });
+
+            videoEl.addEventListener("timeupdate", () => {
+                let t = videoEl.currentTime;
+                if (t < START_SEC) {
+                    t = START_SEC;
+                    videoEl.currentTime = t;
+                }
+                if (playerEndSec > 0 && t >= playerEndSec) {
+                    t = playerEndSec;
+                    videoEl.pause();
+                    videoEl.currentTime = t;
+                }
+                playerIndex = moduleForTime(t);
+                renderPlayer();
+
+                $("playerTime").textContent = secondsToTc(t) + " / " + (playerEndSec > 0 ? secondsToTc(playerEndSec) : "--:--:--");
+                if (playerEndSec > START_SEC) {
+                    $("seekBar").value = Math.round(((t - START_SEC) / (playerEndSec - START_SEC)) * 10000);
+                }
+            });
+
+            videoEl.addEventListener("play", () => $("playPauseBtn").textContent = "⏸");
+            videoEl.addEventListener("pause", () => $("playPauseBtn").textContent = "▶");
+
+            $("playPauseBtn").onclick = () => {
+                if (videoEl.paused) {
+                    if (playerEndSec > 0 && videoEl.currentTime >= playerEndSec - 0.001) {
+                        videoEl.currentTime = START_SEC;
+                    }
+                    videoEl.play();
+                } else {
+                    videoEl.pause();
+                }
+            };
+
+            $("seekBar").addEventListener("input", () => {
+                if (playerEndSec <= START_SEC) return;
+                const v = parseFloat($("seekBar").value);
+                videoEl.currentTime = START_SEC + (v / 10000) * (playerEndSec - START_SEC);
+            });
+        }
+
+        $("prevSlideNav").onclick = () => {
+            if (playerIndex > 0) { playerIndex--; seekPlayer(); }
+        };
+        $("nextSlideNav").onclick = () => {
+            if (playerIndex < RESULT_SORTED.length - 1) { playerIndex++; seekPlayer(); }
+        };
+
         // ---- модальное окно ----
         function openModal() {
             const m = currentModule();
             const frames = framesFor(m);
             const frame = frames[frameIndex] || frames[0];
+            modalT = m.start;
+            $("modalFrameWrap").innerHTML = imgTag(frame);
             const curIdx = m.slide ? SLIDES.indexOf(m.slide) : -1;
             slideIndex = curIdx >= 0 ? curIdx : 0;
-            $("modalFrameWrap").innerHTML = imgTag(frame);
+            renderModal();
+            $("modalOverlay").classList.add("open");
+        }
+
+        function openPlayerModal(t) {
+            modalT = t;
+            try {
+                const c = document.createElement('canvas');
+                c.width = videoEl.videoWidth || 640;
+                c.height = videoEl.videoHeight || 360;
+                c.getContext('2d').drawImage(videoEl, 0, 0);
+                $("modalFrameWrap").innerHTML = '<img src="' + c.toDataURL('image/png') + '" alt="frame">';
+            } catch (e) {
+                $("modalFrameWrap").innerHTML = '<div class="placeholder">— нет фрейма —</div>';
+            }
+            const curSlide = slideForPlayer();
+            const curIdx = SLIDES.indexOf(curSlide);
+            slideIndex = curIdx >= 0 ? curIdx : 0;
             renderModal();
             $("modalOverlay").classList.add("open");
         }
@@ -258,9 +478,14 @@
         $("nextSlide").onclick = () => { slideIndex = (slideIndex + 1) % SLIDES.length; renderModal(); };
 
         $("btnSave").onclick = () => {
-            const m = currentModule();
+            if (modalT == null) return;
             const slide = SLIDES[slideIndex];
-            saveFix(m.start, slide, () => $("modalOverlay").classList.remove("open"));
+            saveFix(modalT, slide, () => $("modalOverlay").classList.remove("open"));
+        };
+
+        $("btnAddPair").onclick = () => {
+            const t = secondsToTc(videoEl.currentTime);
+            openPlayerModal(t);
         };
 
         function saveFix(t, slide, onDone) {
@@ -273,8 +498,10 @@
             .then(data => {
                 if (data.ok) {
                     FIX_RESULT = data.fix_result;
-                    $("fixResultText").value = JSON.stringify(FIX_RESULT);
+                    const ft = $("fixResultText");
+                    if (ft) ft.value = JSON.stringify(FIX_RESULT);
                     render();
+                    renderPlayer();
                     if (onDone) onDone();
                 } else {
                     alert("Ошибка: " + (data.error || "неизвестно"));
@@ -285,13 +512,16 @@
 
         // ---- вкладки ----
         function switchTab(name) {
+            activeTab = name;
             document.querySelectorAll('.tab').forEach(b => {
                 b.classList.toggle('active', b.dataset.tab === name);
             });
             $("tab-view").style.display = name === 'view' ? '' : 'none';
+            $("tab-player").style.display = name === 'player' ? '' : 'none';
             $("tab-fix").style.display = name === 'fix' ? '' : 'none';
             $("tab-markup").style.display = name === 'markup' ? '' : 'none';
             if (name === 'markup') refreshMarkup();
+            if (name === 'player') renderPlayer();
         }
         document.querySelectorAll('.tab').forEach(b => {
             b.onclick = () => switchTab(b.dataset.tab);
@@ -300,8 +530,6 @@
         // ---- разметка области распознавания ----
         const MARKUP = {};
         let activeDrag = null;
-
-        
 
         function otherKind(kind) { return kind === 'slide' ? 'video_frame' : 'slide'; }
 
@@ -388,7 +616,6 @@
                 };
                 MARKUP[kind] = state;
 
-                // инструменты
                 section.querySelectorAll('.markup-tool').forEach(btn => {
                     btn.onclick = () => {
                         state.tool = btn.dataset.tool;
@@ -398,11 +625,9 @@
                     };
                 });
 
-                // зум кнопками
                 section.querySelector('.markup-zoom-in').onclick = () => zoomMarkup(state, 1.25);
                 section.querySelector('.markup-zoom-out').onclick = () => zoomMarkup(state, 0.8);
 
-                // навигация
                 section.querySelector('.markup-prev').onclick = () => {
                     state.index = (state.index - 1 + state.images.length) % state.images.length;
                     renderMarkup(kind);
@@ -417,7 +642,6 @@
                 };
                 section.querySelector('.markup-save').onclick = () => saveFrame(kind, state.rect);
 
-                // двойной клик — сброс зума/пана
                 img.ondblclick = () => {
                     state.scale = 1; state.panX = 0; state.panY = 0;
                     applyTransform(state);
@@ -426,7 +650,6 @@
 
                 img.onload = () => { applyTransform(state); drawRect(kind); };
 
-                // колесо — зум к курсору
                 overlay.addEventListener('wheel', (e) => {
                     e.preventDefault();
                     const r = overlay.getBoundingClientRect();
@@ -435,7 +658,6 @@
                     zoomMarkupAt(state, factor, px, py);
                 }, { passive: false });
 
-                // mousedown — пан или рисование
                 overlay.addEventListener('mousedown', (e) => {
                     const r = overlay.getBoundingClientRect();
                     if (state.tool === 'pan') {
@@ -469,7 +691,7 @@
 
         function drawRect(kind) {
             const s = MARKUP[kind];
-            if (!s || !s.rect) { s.rectEl.style.display = 'none'; return; }
+            if (!s || !s.rect) { if (s) s.rectEl.style.display = 'none'; return; }
             const img = s.img;
             if (!img.naturalWidth || !img.clientWidth) { s.rectEl.style.display = 'none'; return; }
             const tl = naturalToScreen(s, s.rect.x, s.rect.y);
@@ -556,15 +778,29 @@
                 return;
             }
 
-            if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                goPrev();
-            } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                goNext();
-            } else if (e.key === " " || e.code === "Space") {
-                e.preventDefault();
-                openModal();
+            if (activeTab === 'player') {
+                if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    if (playerIndex > 0) { playerIndex--; seekPlayer(); }
+                } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    if (playerIndex < RESULT_SORTED.length - 1) { playerIndex++; seekPlayer(); }
+                } else if (e.key === " " || e.code === "Space") {
+                    e.preventDefault();
+                    const m = RESULT_SORTED[playerIndex];
+                    if (m) openPlayerModal(m.start);
+                }
+            } else {
+                if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    goPrev();
+                } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    goNext();
+                } else if (e.key === " " || e.code === "Space") {
+                    e.preventDefault();
+                    openModal();
+                }
             }
         });
 
