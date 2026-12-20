@@ -37,13 +37,37 @@
         .fix-result textarea { width: 100%; height: 70vh; font-family: monospace; font-size: 13px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; resize: vertical; }
 
         /* ---- плеер ---- */
-        #videoEl { width: 100%; max-height: 420px; background: #000; display: block; }
+        .compare-resizable { display: flex; align-items: stretch; gap: 4px; margin-bottom: 12px; }
+        .compare-resizable .panel { min-width: 0; }
+        .splitter { flex: 0 0 10px; width: 10px; cursor: col-resize; background: #ddd; border-radius: 4px; align-self: stretch; }
+        .splitter:hover { background: #007aff; }
+
+        .player-video-crop {
+            position: relative;
+            width: 100%;
+            overflow: hidden;
+            background: #000;
+            border-radius: 4px;
+        }
+        #videoEl {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: auto;
+            transform-origin: 0 0;
+            display: block;
+            background: #000;
+        }
         .player-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
         .player-controls button { padding: 6px 12px; cursor: pointer; }
-        .player-controls input[type=range] { flex: 1; min-width: 120px; }
+        .player-controls button.active { background: #007aff; color: #fff; border-color: #007aff; }
+        .player-seekbar-row { display: flex; align-items: center; gap: 10px; margin-top: 0; }
+        .player-seekbar-row input[type=range] { flex: 1; min-width: 120px; }
         .player-time { font-family: monospace; font-size: 12px; color: #333; white-space: nowrap; }
         .player-fps { font-family: monospace; font-size: 12px; color: #999; white-space: nowrap; }
         .player-range { font-family: monospace; font-size: 12px; color: #777; margin-top: 6px; }
+        .player-slide-label { font-family: monospace; font-size: 12px; color: #007aff; margin-top: 6px; }
         .player-corridor { font-family: monospace; font-size: 12px; color: #007aff; margin-bottom: 8px; }
 
         .markup { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
@@ -135,26 +159,34 @@
 
         <div class="player-corridor" id="playerCorridor"></div>
 
-        <div class="compare">
-            <div class="panel">
+        <div class="compare-resizable" id="playerCompare">
+            <div class="panel" id="videoPanel">
                 <h3>Видео</h3>
-                <video id="videoEl" preload="auto" playsinline></video>
+                <div class="player-video-crop" id="videoCropWrap">
+                    <video id="videoEl" preload="auto" playsinline></video>
+                </div>
                 <div class="player-controls">
                     <button id="back10Btn" title="Назад 10 сек">⏪10</button>
                     <button id="backFrameBtn" title="Назад на кадр">-кадр</button>
                     <button id="playPauseBtn">▶</button>
                     <button id="fwdFrameBtn" title="Вперёд на кадр">+кадр</button>
                     <button id="fwd10Btn" title="Вперёд 10 сек">10⏩</button>
-                    <input type="range" id="seekBar" min="0" max="10000" step="1" value="0">
-                    <span class="player-time" id="playerTime">00:00:00.000 / --:--:--</span>
-                    <span class="player-fps" id="playerFps"></span>
+                    <button id="cropBtn" title="Обрезка по bounds" style="display:none;">✂ Обрезка</button>
                 </div>
                 <div class="player-range" id="playerRange"></div>
             </div>
-            <div class="panel">
+            <div class="splitter" id="splitter" title="Тянуть для изменения ширины"></div>
+            <div class="panel" id="slidePanel">
                 <h3>Слайд</h3>
                 <div id="playerSlideWrap"></div>
+                <div class="player-slide-label" id="playerSlideLabel"></div>
             </div>
+        </div>
+
+        <div class="player-seekbar-row">
+            <input type="range" id="seekBar" min="0" max="10000" step="1" value="0">
+            <span class="player-time" id="playerTime">00:00:00.000 / --:--:--</span>
+            <span class="player-fps" id="playerFps"></span>
         </div>
 
         <div class="actions">
@@ -244,19 +276,37 @@
             return pad(h) + ":" + pad(m) + ":" + pad(sInt) + "." + pad(ms, 3);
         }
 
-        // ---- плеер: готовим result (сортировка + end) ----
-        const RESULT_SORTED = [...RESULT].sort((a, b) => tcToSeconds(a.start) - tcToSeconds(b.start));
-        RESULT_SORTED.forEach((m) => { m._startSec = tcToSeconds(m.start); });
-        RESULT_SORTED.forEach((m, i) => {
-            const endSec = (m.end != null) ? tcToSeconds(m.end) : null;
-            if (endSec != null && endSec > m._startSec) {
-                m._endSec = endSec;
-            } else if (i + 1 < RESULT_SORTED.length) {
-                m._endSec = RESULT_SORTED[i + 1]._startSec;
-            } else {
-                m._endSec = Infinity;
+        // ---- плеер: внутренний (merged) result = result + fix_result, без изменения исходного result ----
+        function buildMergedResult() {
+            const merged = RESULT.map(m => Object.assign({}, m));
+            const starts = new Set(merged.map(m => m.start));
+
+            for (const fix of FIX_RESULT) {
+                const found = merged.find(m => m.start === fix.t);
+                if (found) {
+                    found.slide = fix.slide;           // переопределяем слайд
+                } else {
+                    merged.push({ start: fix.t, slide: fix.slide, _fromFix: true });  // новая пара
+                    starts.add(fix.t);
+                }
             }
-        });
+
+            merged.sort((a, b) => tcToSeconds(a.start) - tcToSeconds(b.start));
+            merged.forEach((m, i) => {
+                m._startSec = tcToSeconds(m.start);
+                const endSec = (m.end != null) ? tcToSeconds(m.end) : null;
+                if (endSec != null && endSec > m._startSec) {
+                    m._endSec = endSec;
+                } else if (i + 1 < merged.length) {
+                    m._endSec = merged[i + 1]._startSec;
+                } else {
+                    m._endSec = Infinity;
+                }
+            });
+            return merged;
+        }
+
+        let RESULT_SORTED = buildMergedResult();
 
         const START_SEC = tcToSeconds(CONFIG.start || "00:00:00");
         const DURATION_SEC = tcToSeconds(CONFIG.duration || "0");
@@ -277,9 +327,7 @@
 
         function slideForPlayer() {
             const m = RESULT_SORTED[playerIndex];
-            if (!m) return null;
-            const fix = fixFor(m.start);
-            return fix ? fix.slide : m.slide;
+            return m ? m.slide : null;
         }
 
         function activeFrameIndex(m) {
@@ -350,12 +398,18 @@
             if (RESULT_SORTED.length === 0) {
                 $("playerSlideCounter").textContent = "0/0";
                 $("playerSlideWrap").innerHTML = '<div class="placeholder">— нет result —</div>';
+                $("playerSlideLabel").textContent = "";
                 $("playerRange").textContent = "";
                 return;
             }
             const m = RESULT_SORTED[playerIndex];
             $("playerSlideCounter").textContent = (playerIndex + 1) + " / " + RESULT_SORTED.length;
-            $("playerSlideWrap").innerHTML = imgTag(slideForPlayer());
+
+            const sp = slideForPlayer();
+            $("playerSlideWrap").innerHTML = imgTag(sp);
+            const sidx = SLIDES.indexOf(sp);
+            $("playerSlideLabel").textContent = (sidx >= 0) ? "Слайд " + (sidx + 1) + " из " + SLIDES.length : "Слайд не в списке";
+
             const endTxt = m._endSec === Infinity ? "" : " → " + (m.end || secondsToTc(m._endSec));
             $("playerRange").textContent = "диапазон: " + (m.start || "") + endTxt;
             $("prevSlideNav").disabled = playerIndex === 0;
@@ -378,6 +432,38 @@
             renderPlayer();
         }
 
+        // ---- bounds видео (для обрезки) ----
+        function loadBounds(kind) {
+            const key = kind === 'slide' ? 'slide' : 'video';
+            const uf = CONFIG.user_frame || {};
+            const entry = uf[key] || {};
+            const b = entry.bounds || null;
+            if (!b) return null;
+            return { x: b.x, y: b.y, width: (b.w != null ? b.w : b.width), height: (b.h != null ? b.h : b.height) };
+        }
+
+        let videoBounds = null;
+        let videoCropEnabled = false;
+
+        function applyVideoCrop() {
+            const wrap = $("videoCropWrap");
+            if (!wrap || !videoEl) return;
+            const cw = wrap.clientWidth;
+            if (!cw) return;
+
+            if (videoCropEnabled && videoBounds && videoBounds.width > 0 && videoEl.videoWidth > 0) {
+                const scale = cw / videoBounds.width;
+                wrap.style.height = (cw * videoBounds.height / videoBounds.width) + 'px';
+                videoEl.style.transform =
+                    'translate(' + (-videoBounds.x * scale) + 'px,' + (-videoBounds.y * scale) + 'px) scale(' + scale + ')';
+            } else {
+                const natW = videoEl.videoWidth || 16;
+                const natH = videoEl.videoHeight || 9;
+                wrap.style.height = (cw * natH / natW) + 'px';
+                videoEl.style.transform = 'none';
+            }
+        }
+
         // ---- пошаговая перемотка (±кадр, ±10 сек) ----
         let videoFps = 30;
 
@@ -391,6 +477,18 @@
         function jumpSeconds(dir) {
             if (!videoEl || !videoEl.src) return;
             videoEl.currentTime = clampToRange(videoEl.currentTime + dir * 10);
+        }
+
+        // ---- обновление merged-списка после изменения fix_result (позиция не сбрасывается) ----
+        function refreshMerged() {
+            const curT = (videoEl && videoEl.src) ? videoEl.currentTime : null;
+            RESULT_SORTED = buildMergedResult();
+            if (curT != null) {
+                playerIndex = moduleForTime(curT);
+            } else {
+                playerIndex = Math.max(0, Math.min(playerIndex, RESULT_SORTED.length - 1));
+            }
+            renderPlayer();
         }
 
         if (videoEl && VIDEO_PATH) {
@@ -408,6 +506,13 @@
                 if (RESULT_SORTED.length) playerIndex = moduleForTime(START_SEC);
                 renderPlayer();
                 renderCorridor();
+
+                videoBounds = loadBounds('video');
+                if (videoBounds && videoBounds.width > 0 && videoBounds.height > 0) {
+                    videoCropEnabled = true;
+                    $("cropBtn").style.display = '';
+                }
+                applyVideoCrop();
             });
 
             videoEl.addEventListener("timeupdate", () => {
@@ -432,7 +537,6 @@
 
             videoEl.addEventListener("play", () => {
                 $("playPauseBtn").textContent = "⏸";
-                // пересчёт fps через точный mediaTime
                 if (videoEl.requestVideoFrameCallback) {
                     let lastMediaTime = null;
                     const cb = (now, meta) => {
@@ -475,6 +579,13 @@
             $("fwd10Btn").onclick = () => jumpSeconds(10);
             $("backFrameBtn").onclick = () => stepFrame(-1);
             $("fwdFrameBtn").onclick = () => stepFrame(1);
+
+            $("cropBtn").onclick = () => {
+                if (!videoBounds || videoBounds.width <= 0) return;
+                videoCropEnabled = !videoCropEnabled;
+                $("cropBtn").classList.toggle('active', videoCropEnabled);
+                applyVideoCrop();
+            };
         }
 
         $("prevSlideNav").onclick = () => {
@@ -483,6 +594,41 @@
         $("nextSlideNav").onclick = () => {
             if (playerIndex < RESULT_SORTED.length - 1) { playerIndex++; seekPlayer(); }
         };
+
+        // ---- перетаскивание границы между видео и слайдом ----
+        function initSplitter() {
+            const splitter = $("splitter");
+            const videoPanel = $("videoPanel");
+            const container = $("playerCompare");
+            let dragging = false;
+
+            splitter.addEventListener("mousedown", (e) => {
+                dragging = true;
+                e.preventDefault();
+                document.body.style.cursor = 'col-resize';
+                document.body.style.userSelect = 'none';
+            });
+
+            window.addEventListener("mousemove", (e) => {
+                if (!dragging) return;
+                const rect = container.getBoundingClientRect();
+                let w = e.clientX - rect.left;
+                const minW = 240;
+                const maxW = rect.width - 160 - splitter.offsetWidth;
+                w = Math.max(minW, Math.min(w, maxW));
+                videoPanel.style.flex = '0 0 ' + w + 'px';
+                applyVideoCrop();
+            });
+
+            window.addEventListener("mouseup", () => {
+                if (dragging) {
+                    dragging = false;
+                    document.body.style.cursor = '';
+                    document.body.style.userSelect = '';
+                    applyVideoCrop();
+                }
+            });
+        }
 
         // ---- модальное окно ----
         function openModal() {
@@ -549,7 +695,7 @@
                     const ft = $("fixResultText");
                     if (ft) ft.value = JSON.stringify(FIX_RESULT);
                     render();
-                    renderPlayer();
+                    refreshMerged();
                     if (onDone) onDone();
                 } else {
                     alert("Ошибка: " + (data.error || "неизвестно"));
@@ -569,7 +715,10 @@
             $("tab-fix").style.display = name === 'fix' ? '' : 'none';
             $("tab-markup").style.display = name === 'markup' ? '' : 'none';
             if (name === 'markup') refreshMarkup();
-            if (name === 'player') renderPlayer();
+            if (name === 'player') {
+                renderPlayer();
+                applyVideoCrop();
+            }
         }
         document.querySelectorAll('.tab').forEach(b => {
             b.onclick = () => switchTab(b.dataset.tab);
@@ -580,15 +729,6 @@
         let activeDrag = null;
 
         function otherKind(kind) { return kind === 'slide' ? 'video_frame' : 'slide'; }
-
-        function loadBounds(kind) {
-            const key = kind === 'slide' ? 'slide' : 'video';
-            const uf = CONFIG.user_frame || {};
-            const entry = uf[key] || {};
-            const b = entry.bounds || null;
-            if (!b) return null;
-            return { x: b.x, y: b.y, width: (b.w != null ? b.w : b.width), height: (b.h != null ? b.h : b.height) };
-        }
 
         function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
 
@@ -797,6 +937,7 @@
 
         window.addEventListener('resize', () => {
             for (const kind in MARKUP) drawRect(kind);
+            applyVideoCrop();
         });
 
         function saveFrame(kind, rect) {
@@ -865,6 +1006,7 @@
         });
 
         initMarkup();
+        initSplitter();
         render();
     </script>
 </body>
