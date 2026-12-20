@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Просмотр config</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: sans-serif; margin: 0; padding: 16px; background: #f5f5f7; }
+
+        .topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+        .topbar .path { color: #555; font-size: 13px; word-break: break-all; flex: 1; }
+        .topbar a { font-size: 13px; }
+
+        .tabs { display: flex; gap: 0; border-bottom: 1px solid #ddd; margin-bottom: 12px; }
+        .tabs .tab { padding: 8px 20px; cursor: pointer; background: none; border: none; border-bottom: 2px solid transparent; font-size: 14px; color: #555; }
+        .tabs .tab.active { color: #000; border-bottom-color: #007aff; font-weight: bold; }
+
+        .nav { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+        .nav button { padding: 8px 16px; cursor: pointer; }
+        .nav .counter { font-weight: bold; min-width: 120px; text-align: center; }
+
+        .actions { display: flex; gap: 10px; margin-bottom: 12px; }
+        .actions button { padding: 8px 16px; cursor: pointer; }
+        .btn-wrong { background: #ffe0b2; border: 1px solid #ff9800; }
+
+        .compare { display: flex; gap: 12px; margin-bottom: 12px; }
+        .panel { flex: 1; border: 1px solid #ddd; background: #fff; padding: 12px; border-radius: 8px; }
+        .panel h3 { margin-top: 0; font-size: 14px; color: #333; }
+        .panel img { max-width: 100%; max-height: 420px; display: block; margin: 0 auto; background: #000; }
+        .carousel { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; }
+        .carousel button { cursor: pointer; }
+        .placeholder { color: #999; text-align: center; padding: 40px 0; }
+
+        .info { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+        .info pre { max-height: 240px; overflow: auto; background: #fafafa; padding: 10px; border-radius: 6px; font-size: 12px; }
+
+        .fix-result textarea { width: 100%; height: 70vh; font-family: monospace; font-size: 13px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; resize: vertical; }
+
+        .markup { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+        .markup-section { flex: 1; min-width: 320px; }
+        .markup-section h3 { margin: 0 0 8px; font-size: 14px; }
+        .markup-stage { position: relative; display: inline-block; background: #000; border-radius: 8px; overflow: hidden; }
+        .markup-stage img { display: block; max-width: 100%; max-height: 60vh; }
+        .markup-overlay { position: absolute; inset: 0; cursor: crosshair; }
+        .markup-rect { position: absolute; display: none; border: 2px solid #ff3b30; background: rgba(255,59,48,.18); }
+        .markup-actions { display: flex; gap: 8px; margin-top: 10px; }
+        .markup-actions button { padding: 6px 16px; cursor: pointer; }
+
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,.6);
+            display: none; align-items: center; justify-content: center; z-index: 10;
+        }
+        .modal-overlay.open { display: flex; }
+        .modal {
+            background: #fff; border-radius: 10px; padding: 20px; width: 90%;
+            max-width: 1000px; max-height: 90vh; overflow: auto;
+        }
+        .modal .modal-body { display: flex; gap: 16px; }
+        .modal .col { flex: 1; }
+        .modal img { max-width: 100%; max-height: 380px; display: block; margin: 0 auto; background: #000; }
+        .modal .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+        .modal .modal-footer button { padding: 8px 20px; cursor: pointer; }
+
+        .markup-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        .markup-tools { display: flex; gap: 6px; }
+        .markup-tool { padding: 5px 14px; cursor: pointer; background: #fff; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; }
+        .markup-tool.active { background: #007aff; color: #fff; border-color: #007aff; }
+        .markup-zoom { display: flex; gap: 6px; }
+        .markup-zoom button { width: 30px; height: 30px; cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 6px; font-size: 16px; line-height: 1; }
+        .markup-stage img { transform-origin: 0 0; }
+    </style>
+</head>
+<body>
+    <div class="topbar">
+        <span class="path">config: {{ config_path }}</span>
+        <a href="{{ url_for('reset') }}">Сменить файл</a>
+    </div>
+
+    <div class="tabs">
+        <button class="tab active" data-tab="view">Просмотр</button>
+        <button class="tab" data-tab="fix">fix_result</button>
+        <button class="tab" data-tab="markup">Разметка</button>
+    </div>
+
+    <div id="tab-view">
+        <div class="nav">
+            <button id="prevModule">← Назад</button>
+            <span class="counter" id="moduleCounter"></span>
+            <button id="nextModule">Вперёд →</button>
+        </div>
+
+        <div class="actions">
+            <button class="btn-wrong" id="btnWrong">Неверный слайд</button>
+        </div>
+
+        <div class="compare">
+            <div class="panel">
+                <h3>Фрейм из видео</h3>
+                <div id="frameImgWrap"></div>
+                <div class="carousel">
+                    <button id="prevFrame">◀</button>
+                    <span id="frameCounter"></span>
+                    <button id="nextFrame">▶</button>
+                </div>
+            </div>
+            <div class="panel">
+                <h3>Слайд</h3>
+                <div id="slideImgWrap"></div>
+            </div>
+        </div>
+
+        <div class="info">
+            <h3>Информация о блоке</h3>
+            <pre id="infoBlock"></pre>
+        </div>
+    </div>
+
+    <div id="tab-fix" style="display:none;">
+        {% include "tab_fix_result.html" %}
+    </div>
+
+    <div id="tab-markup" style="display:none;">
+        {% include "tab_markup.html" %}
+    </div>
+
+    <!-- Модальное окно "Неверный слайд" -->
+    <div class="modal-overlay" id="modalOverlay">
+        <div class="modal">
+            <h3>Выберите правильный слайд</h3>
+            <div class="modal-body">
+                <div class="col">
+                    <h4>Текущий фрейм</h4>
+                    <div id="modalFrameWrap"></div>
+                </div>
+                <div class="col">
+                    <h4>Слайды</h4>
+                    <div id="modalSlideWrap"></div>
+                    <div class="carousel">
+                        <button id="prevSlide">◀</button>
+                        <span id="slideCounter"></span>
+                        <button id="nextSlide">▶</button>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="btnCancel">Отмена</button>
+                <button id="btnSave">Сохранить</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const CONFIG = {{ config | tojson }};
+        const RESULT = CONFIG.result || [];
+        const SLIDES = CONFIG.slides || [];
+        const FRAMES_MAP = CONFIG.frames_map || {};
+        let FIX_RESULT = CONFIG.fix_result || [];
+
+        let moduleIndex = 0;
+        let frameIndex = 0;
+        let slideIndex = 0; // выбранный слайд в модальном окне
+        let currentStart = null;
+
+        const $ = id => document.getElementById(id);
+        const imgUrl = p => "/image?path=" + encodeURIComponent(p);
+
+        function currentModule() { return RESULT[moduleIndex]; }
+        function framesFor(m) { return FRAMES_MAP[m.start] || []; }
+        function fixFor(t) { return FIX_RESULT.find(x => x.t === t); }
+
+        function imgTag(path, alt) {
+            if (!path) return '<div class="placeholder">— нет изображения —</div>';
+            return '<img src="' + imgUrl(path) + '" alt="' + (alt || '') + '">';
+        }
+
+        function activeFrameIndex(m) {
+            const frames = framesFor(m);
+            if (m.clones && m.clones.length) {
+                for (const clone of m.clones) {
+                    const items = clone.items || [];
+                    const item = items.find(i => i.slide === m.slide);
+                    if (item && item.frame) {
+                        const idx = frames.indexOf(item.frame);
+                        if (idx >= 0) return idx;
+                    }
+                }
+            }
+            return 0;
+        }
+
+        function render() {
+            const m = currentModule();
+            const frames = framesFor(m);
+            if (currentStart !== m.start) {
+                currentStart = m.start;
+                frameIndex = activeFrameIndex(m);
+            }
+            if (frameIndex >= frames.length) frameIndex = 0;
+            const frame = frames[frameIndex];
+            const fix = fixFor(m.start);
+
+            $("moduleCounter").textContent = (moduleIndex + 1) + " / " + RESULT.length;
+            $("frameImgWrap").innerHTML = imgTag(frame);
+            $("frameCounter").textContent = frames.length ? (frameIndex + 1) + "/" + frames.length : "0/0";
+            $("slideImgWrap").innerHTML = imgTag(m.slide);
+
+            let text = JSON.stringify(m, null, 2);
+            if (fix) text += "\n\n[Исправлено] slide -> " + fix.slide;
+            $("infoBlock").textContent = text;
+
+            $("prevModule").disabled = moduleIndex === 0;
+            $("nextModule").disabled = moduleIndex === RESULT.length - 1;
+            $("prevFrame").disabled = frames.length <= 1;
+            $("nextFrame").disabled = frames.length <= 1;
+        }
+
+        function goPrev() {
+            if (moduleIndex > 0) { moduleIndex--; render(); }
+        }
+        function goNext() {
+            if (moduleIndex < RESULT.length - 1) { moduleIndex++; render(); }
+        }
+
+        $("prevModule").onclick = goPrev;
+        $("nextModule").onclick = goNext;
+
+        $("prevFrame").onclick = () => {
+            const frames = framesFor(currentModule());
+            frameIndex = (frameIndex - 1 + frames.length) % frames.length;
+            render();
+        };
+        $("nextFrame").onclick = () => {
+            const frames = framesFor(currentModule());
+            frameIndex = (frameIndex + 1) % frames.length;
+            render();
+        };
+
+        // ---- модальное окно ----
+        function openModal() {
+            const m = currentModule();
+            const frames = framesFor(m);
+            const frame = frames[frameIndex] || frames[0];
+            const curIdx = m.slide ? SLIDES.indexOf(m.slide) : -1;
+            slideIndex = curIdx >= 0 ? curIdx : 0;
+            $("modalFrameWrap").innerHTML = imgTag(frame);
+            renderModal();
+            $("modalOverlay").classList.add("open");
+        }
+
+        function renderModal() {
+            $("modalSlideWrap").innerHTML = imgTag(SLIDES[slideIndex]);
+            $("slideCounter").textContent = (slideIndex + 1) + "/" + SLIDES.length;
+        }
+
+        $("btnWrong").onclick = openModal;
+        $("btnCancel").onclick = () => $("modalOverlay").classList.remove("open");
+        $("prevSlide").onclick = () => { slideIndex = (slideIndex - 1 + SLIDES.length) % SLIDES.length; renderModal(); };
+        $("nextSlide").onclick = () => { slideIndex = (slideIndex + 1) % SLIDES.length; renderModal(); };
+
+        $("btnSave").onclick = () => {
+            const m = currentModule();
+            const slide = SLIDES[slideIndex];
+            saveFix(m.start, slide, () => $("modalOverlay").classList.remove("open"));
+        };
+
+        function saveFix(t, slide, onDone) {
+            fetch("/save_fix", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ t: t, slide: slide })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.ok) {
+                    FIX_RESULT = data.fix_result;
+                    $("fixResultText").value = JSON.stringify(FIX_RESULT);
+                    render();
+                    if (onDone) onDone();
+                } else {
+                    alert("Ошибка: " + (data.error || "неизвестно"));
+                }
+            })
+            .catch(e => alert("Ошибка запроса: " + e));
+        }
+
+        // ---- вкладки ----
+        function switchTab(name) {
+            document.querySelectorAll('.tab').forEach(b => {
+                b.classList.toggle('active', b.dataset.tab === name);
+            });
+            $("tab-view").style.display = name === 'view' ? '' : 'none';
+            $("tab-fix").style.display = name === 'fix' ? '' : 'none';
+            $("tab-markup").style.display = name === 'markup' ? '' : 'none';
+            if (name === 'markup') refreshMarkup();
+        }
+        document.querySelectorAll('.tab').forEach(b => {
+            b.onclick = () => switchTab(b.dataset.tab);
+        });
+
+        // ---- разметка области распознавания ----
+        const MARKUP = {};
+        let activeDrag = null;
+
+        
+
+        function otherKind(kind) { return kind === 'slide' ? 'video_frame' : 'slide'; }
+
+        function loadBounds(kind) {
+            const key = kind === 'slide' ? 'slide' : 'video';
+            const uf = CONFIG.user_frame || {};
+            const entry = uf[key] || {};
+            const b = entry.bounds || null;
+            if (!b) return null;
+            return { x: b.x, y: b.y, width: (b.w != null ? b.w : b.width), height: (b.h != null ? b.h : b.height) };
+        }
+
+        function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
+
+        function baseScale(state) {
+            const img = state.img;
+            if (!img.naturalWidth || !img.clientWidth) return 1;
+            return img.clientWidth / img.naturalWidth;
+        }
+
+        function applyTransform(state) {
+            state.img.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.scale})`;
+        }
+
+        function screenToNatural(state, px, py) {
+            const bs = baseScale(state);
+            return {
+                x: (px - state.panX) / state.scale / bs,
+                y: (py - state.panY) / state.scale / bs
+            };
+        }
+
+        function naturalToScreen(state, nx, ny) {
+            const bs = baseScale(state);
+            return {
+                x: state.panX + nx * bs * state.scale,
+                y: state.panY + ny * bs * state.scale
+            };
+        }
+
+        function zoomMarkupAt(state, factor, px, py) {
+            const newScale = clamp(state.scale * factor, 0.05, 30);
+            const k = newScale / state.scale;
+            state.panX = px - (px - state.panX) * k;
+            state.panY = py - (py - state.panY) * k;
+            state.scale = newScale;
+            applyTransform(state);
+            drawRect(state.kind);
+        }
+
+        function zoomMarkup(state, factor) {
+            const r = state.stage.getBoundingClientRect();
+            zoomMarkupAt(state, factor, r.width / 2, r.height / 2);
+        }
+
+        function referenceRatio(kind) {
+            const other = MARKUP[otherKind(kind)];
+            if (other && other.rect && other.rect.width > 0 && other.rect.height > 0) {
+                return other.rect.width / other.rect.height;
+            }
+            return null;
+        }
+
+        function initMarkup() {
+            const kinds = { slide: SLIDES, video_frame: CONFIG.natural_frames || [] };
+            document.querySelectorAll('.markup-section').forEach(section => {
+                const kind = section.dataset.kind;
+                const img = section.querySelector('img');
+                const stage = section.querySelector('.markup-stage');
+                const overlay = section.querySelector('.markup-overlay');
+                const rectEl = section.querySelector('.markup-rect');
+                const counter = section.querySelector('.markup-counter');
+
+                const state = {
+                    kind,
+                    images: kinds[kind] || [],
+                    index: 0,
+                    rect: loadBounds(kind),
+                    tool: 'area',
+                    scale: 1,
+                    panX: 0,
+                    panY: 0,
+                    img, stage, overlay, rectEl, counter
+                };
+                MARKUP[kind] = state;
+
+                // инструменты
+                section.querySelectorAll('.markup-tool').forEach(btn => {
+                    btn.onclick = () => {
+                        state.tool = btn.dataset.tool;
+                        section.querySelectorAll('.markup-tool').forEach(b =>
+                            b.classList.toggle('active', b === btn));
+                        overlay.style.cursor = state.tool === 'pan' ? 'grab' : 'crosshair';
+                    };
+                });
+
+                // зум кнопками
+                section.querySelector('.markup-zoom-in').onclick = () => zoomMarkup(state, 1.25);
+                section.querySelector('.markup-zoom-out').onclick = () => zoomMarkup(state, 0.8);
+
+                // навигация
+                section.querySelector('.markup-prev').onclick = () => {
+                    state.index = (state.index - 1 + state.images.length) % state.images.length;
+                    renderMarkup(kind);
+                };
+                section.querySelector('.markup-next').onclick = () => {
+                    state.index = (state.index + 1) % state.images.length;
+                    renderMarkup(kind);
+                };
+                section.querySelector('.markup-clear').onclick = () => {
+                    state.rect = null;
+                    drawRect(kind);
+                };
+                section.querySelector('.markup-save').onclick = () => saveFrame(kind, state.rect);
+
+                // двойной клик — сброс зума/пана
+                img.ondblclick = () => {
+                    state.scale = 1; state.panX = 0; state.panY = 0;
+                    applyTransform(state);
+                    drawRect(kind);
+                };
+
+                img.onload = () => { applyTransform(state); drawRect(kind); };
+
+                // колесо — зум к курсору
+                overlay.addEventListener('wheel', (e) => {
+                    e.preventDefault();
+                    const r = overlay.getBoundingClientRect();
+                    const px = e.clientX - r.left, py = e.clientY - r.top;
+                    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+                    zoomMarkupAt(state, factor, px, py);
+                }, { passive: false });
+
+                // mousedown — пан или рисование
+                overlay.addEventListener('mousedown', (e) => {
+                    const r = overlay.getBoundingClientRect();
+                    if (state.tool === 'pan') {
+                        activeDrag = {
+                            mode: 'pan', state,
+                            startX: e.clientX, startY: e.clientY,
+                            panX: state.panX, panY: state.panY
+                        };
+                        overlay.style.cursor = 'grabbing';
+                    } else {
+                        const n = screenToNatural(state, e.clientX - r.left, e.clientY - r.top);
+                        activeDrag = { mode: 'area', state, start: n };
+                    }
+                    e.preventDefault();
+                });
+            });
+        }
+
+        function renderMarkup(kind) {
+            const s = MARKUP[kind];
+            if (!s) return;
+            if (!s.images.length) {
+                s.img.removeAttribute('src');
+                s.counter.textContent = '0/0';
+                return;
+            }
+            if (s.index >= s.images.length) s.index = 0;
+            s.img.src = imgUrl(s.images[s.index]);
+            s.counter.textContent = (s.index + 1) + '/' + s.images.length;
+        }
+
+        function drawRect(kind) {
+            const s = MARKUP[kind];
+            if (!s || !s.rect) { s.rectEl.style.display = 'none'; return; }
+            const img = s.img;
+            if (!img.naturalWidth || !img.clientWidth) { s.rectEl.style.display = 'none'; return; }
+            const tl = naturalToScreen(s, s.rect.x, s.rect.y);
+            const br = naturalToScreen(s, s.rect.x + s.rect.width, s.rect.y + s.rect.height);
+            s.rectEl.style.display = 'block';
+            s.rectEl.style.left = tl.x + 'px';
+            s.rectEl.style.top = tl.y + 'px';
+            s.rectEl.style.width = (br.x - tl.x) + 'px';
+            s.rectEl.style.height = (br.y - tl.y) + 'px';
+        }
+
+        function refreshMarkup() {
+            for (const kind in MARKUP) renderMarkup(kind);
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            if (!activeDrag) return;
+            const s = activeDrag.state;
+            if (activeDrag.mode === 'pan') {
+                s.panX = activeDrag.panX + (e.clientX - activeDrag.startX);
+                s.panY = activeDrag.panY + (e.clientY - activeDrag.startY);
+                applyTransform(s);
+                drawRect(s.kind);
+            } else {
+                const r = s.overlay.getBoundingClientRect();
+                const cur = screenToNatural(s, e.clientX - r.left, e.clientY - r.top);
+                const start = activeDrag.start;
+                const refRatio = referenceRatio(s.kind);
+                const dx = cur.x - start.x;
+                const dy = cur.y - start.y;
+                let x, y, w, h;
+                if (refRatio) {
+                    let aw = Math.abs(dx), ah = Math.abs(dy);
+                    if (aw / ah > refRatio) aw = ah * refRatio; else ah = aw / refRatio;
+                    x = dx >= 0 ? start.x : start.x - aw;
+                    y = dy >= 0 ? start.y : start.y - ah;
+                    w = aw; h = ah;
+                } else {
+                    x = Math.min(start.x, cur.x);
+                    y = Math.min(start.y, cur.y);
+                    w = Math.abs(dx);
+                    h = Math.abs(dy);
+                }
+                s.rect = { x, y, width: w, height: h };
+                drawRect(s.kind);
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (activeDrag && activeDrag.mode === 'pan') {
+                activeDrag.state.overlay.style.cursor = 'grab';
+            }
+            activeDrag = null;
+        });
+
+        window.addEventListener('resize', () => {
+            for (const kind in MARKUP) drawRect(kind);
+        });
+
+        function saveFrame(kind, rect) {
+            fetch('/save_frame', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ kind: kind, rect: rect })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (!data.ok) alert('Ошибка: ' + (data.error || 'неизвестно'));
+            })
+            .catch(e => alert('Ошибка запроса: ' + e));
+        }
+
+        // ---- клавиатура ----
+        document.addEventListener("keydown", (e) => {
+            const tag = (e.target.tagName || "").toLowerCase();
+            if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+            const modalOpen = $("modalOverlay").classList.contains("open");
+
+            if (modalOpen) {
+                if (e.key === "Escape") {
+                    $("modalOverlay").classList.remove("open");
+                }
+                return;
+            }
+
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                goPrev();
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                goNext();
+            } else if (e.key === " " || e.code === "Space") {
+                e.preventDefault();
+                openModal();
+            }
+        });
+
+        initMarkup();
+        render();
+    </script>
+</body>
+</html>
